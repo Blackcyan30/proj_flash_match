@@ -1,14 +1,14 @@
 ---
 BasedOnStyle: Google
 Language: Cpp
-Standard: c++20  # Using C++20 as the latest fully supported standard
+Standard: c++20 # Using C++20 as the latest fully supported standard
 
 # Basic formatting
 IndentWidth: 2
 ColumnLimit: 100
 UseTab: Never
 TabWidth: 2
-ContinuationIndentWidth: 4
+ContinuationIndentWidth: 2
 
 # Braces and brackets
 BreakBeforeBraces: Attach
@@ -66,6 +66,6 @@ PointerAlignment: Left
 
 # Modern C++ features
 # These are compatible with C++20 and will help with C++23 code as well
-IndentRequiresClause: true     # For C++20 concepts
+IndentRequiresClause: true # For C++20 concepts
 RequiresClausePosition: OwnLine
-InsertBraces: true             # Safer code with explicit braces
+InsertBraces: true # Safer code with explicit braces
