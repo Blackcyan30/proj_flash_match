@@ -11,14 +11,15 @@
 #include <memory_resource>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <unordered_map>
 
-#include "core/memory_pool.h"
+#include "core/intrusive_memory_pool.h"
 #include "core/types.h"
 #include "matching/events.h"
 #include "matching/level.h"
 
-namespace exchange::matching {
+namespace fm::matching {
 
 struct OrderRecord {
   fm::types::Order* order{nullptr};
@@ -58,21 +59,21 @@ template <std::size_t OrderCapacity = 1'000'000,
           std::size_t LevelCapacity = 10'000,
           std::size_t EventCapacity = 262'144>
 class OrderBook {
-  using BidMap = std::pmr::map<core::Price, Level*, std::greater<core::Price>>;
-  using AskMap = std::pmr::map<core::Price, Level*, std::less<core::Price>>;
-  using OrderMap = std::pmr::unordered_map<core::OrderId, OrderRecord>;
+  using BidMap = std::pmr::map<fm::types::Price, Level*, std::greater<fm::types::Price>>;
+  using AskMap = std::pmr::map<fm::types::Price, Level*, std::less<fm::types::Price>>;
+  using OrderMap = std::pmr::unordered_map<fm::types::OrderId, OrderRecord>;
 
   static constexpr std::size_t ORDER_INDEX_BYTES = (OrderCapacity * 128U) + (OrderCapacity * 16U);
   static constexpr std::size_t LEVEL_INDEX_BYTES = LevelCapacity * 128U;
 
  public:
-  explicit OrderBook(core::Symbol symbol)
+  explicit OrderBook(fm::types::Symbol symbol)
       : symbol_(symbol),
         order_index_buffer_(ORDER_INDEX_BYTES),
         bid_index_buffer_(LEVEL_INDEX_BYTES),
         ask_index_buffer_(LEVEL_INDEX_BYTES),
-        bids_(std::greater<core::Price>{}, bid_index_buffer_.resource()),
-        asks_(std::less<core::Price>{}, ask_index_buffer_.resource()),
+        bids_(std::greater<fm::types::Price>{}, bid_index_buffer_.resource()),
+        asks_(std::less<fm::types::Price>{}, ask_index_buffer_.resource()),
         orders_(order_index_buffer_.resource()),
         event_storage_(std::make_unique<Event[]>(EventCapacity)) {
     orders_.reserve(OrderCapacity);
@@ -83,13 +84,13 @@ class OrderBook {
   OrderBook(OrderBook&&) = delete;
   OrderBook& operator=(OrderBook&&) = delete;
 
-  std::span<const Event> add_order(core::OrderId order_id,
-                                   core::Side side,
-                                   core::Price price,
-                                   core::Quantity qty,
-                                   core::OrderType order_type,
-                                   core::Timestamp timestamp,
-                                   core::ParticipantId participant_id) {
+  std::span<const Event> add_order(fm::types::OrderId order_id,
+                                   fm::types::Side side,
+                                   fm::types::Price price,
+                                   fm::types::Quantity qty,
+                                   fm::types::OrderType order_type,
+                                   fm::types::Timestamp timestamp,
+                                   fm::types::ParticipantId participant_id) {
     reset_events();
 
     if (const auto reason = validate_new_order(order_id, side, price, qty, order_type)) {
@@ -113,17 +114,18 @@ class OrderBook {
                                 .participant_id = participant_id,
                                 .side = side,
                                 .type = order_type,
-                                .status = core::OrderStatus::NEW,
+                                .status = fm::types::OrderStatus::NEW,
                               });
 
-    orders_.insert_or_assign(order_id,
-                             OrderRecord{.order = order, .last_status = core::OrderStatus::NEW});
+    orders_.insert_or_assign(
+      order_id, OrderRecord{.order = order, .last_status = fm::types::OrderStatus::NEW});
 
     execute_inbound_order(*order, timestamp);
     return events();
   }
 
-  std::span<const Event> cancel_order(core::OrderId order_id, core::Timestamp timestamp = 0) {
+  std::span<const Event> cancel_order(fm::types::OrderId order_id,
+                                      fm::types::Timestamp timestamp = 0) {
     reset_events();
 
     auto* order = find_active_order(order_id);
@@ -132,17 +134,17 @@ class OrderBook {
       return events();
     }
 
-    const core::Quantity canceled_qty = order->qty;
-    order->status = core::OrderStatus::CANCELED;
+    const fm::types::Quantity canceled_qty = order->qty;
+    order->status = fm::types::OrderStatus::CANCELED;
     emit_canceled(timestamp, order_id, canceled_qty);
     retire_order(*order);
     return events();
   }
 
-  std::span<const Event> modify_order(core::OrderId order_id,
-                                      core::Quantity new_qty,
-                                      core::Price new_price,
-                                      core::Timestamp timestamp = 0) {
+  std::span<const Event> modify_order(fm::types::OrderId order_id,
+                                      fm::types::Quantity new_qty,
+                                      fm::types::Price new_price,
+                                      fm::types::Timestamp timestamp = 0) {
     reset_events();
 
     Order* order = find_active_order(order_id);
@@ -170,9 +172,9 @@ class OrderBook {
       return events();
     }
 
-    const core::Side side = order->side;
-    const core::OrderType type = order->type;
-    const core::ParticipantId participant_id = order->participant_id;
+    const fm::types::Side side = order->side;
+    const fm::types::OrderType type = order->type;
+    const fm::types::ParticipantId participant_id = order->participant_id;
 
     emit_canceled(timestamp, order_id, order->qty);
     retire_order(*order);
@@ -193,10 +195,11 @@ class OrderBook {
                                       .participant_id = participant_id,
                                       .side = side,
                                       .type = type,
-                                      .status = core::OrderStatus::NEW,
+                                      .status = fm::types::OrderStatus::NEW,
                                     });
 
-    orders_[order_id] = OrderRecord{.order = replacement, .last_status = core::OrderStatus::NEW};
+    orders_[order_id] =
+      OrderRecord{.order = replacement, .last_status = fm::types::OrderStatus::NEW};
 
     execute_inbound_order(*replacement, timestamp);
     return events();
@@ -209,15 +212,15 @@ class OrderBook {
     return std::span<const Event>(event_storage_.get(), event_count_);
   }
 
-  [[nodiscard]] const Level* opposite_best_level(core::Side side) const noexcept {
-    return side == core::Side::BUY ? best_ask_ : best_bid_;
+  [[nodiscard]] const Level* opposite_best_level(fm::types::Side side) const noexcept {
+    return side == fm::types::Side::BUY ? best_ask_ : best_bid_;
   }
 
-  [[nodiscard]] static bool allows_resting(core::OrderType type) noexcept {
-    return type == core::OrderType::LIMIT;
+  [[nodiscard]] static bool allows_resting(fm::types::OrderType type) noexcept {
+    return type == fm::types::OrderType::LIMIT;
   }
 
-  [[nodiscard]] Order* find_active_order(core::OrderId order_id) noexcept {
+  [[nodiscard]] Order* find_active_order(fm::types::OrderId order_id) noexcept {
     const auto it = orders_.find(order_id);
     if (it == orders_.end()) {
       return nullptr;
@@ -225,7 +228,7 @@ class OrderBook {
     return it->second.order;
   }
 
-  [[nodiscard]] ReasonCode lookup_reject_reason(core::OrderId order_id) const noexcept {
+  [[nodiscard]] ReasonCode lookup_reject_reason(fm::types::OrderId order_id) const noexcept {
     const auto it = orders_.find(order_id);
     if (it == orders_.end()) {
       return ReasonCode::ORDER_NOT_FOUND;
@@ -234,11 +237,11 @@ class OrderBook {
   }
 
   [[nodiscard]] std::optional<ReasonCode> validate_new_order(
-    core::OrderId order_id,
-    core::Side side,
-    core::Price price,
-    core::Quantity qty,
-    core::OrderType order_type) const noexcept {
+    fm::types::OrderId order_id,
+    fm::types::Side side,
+    fm::types::Price price,
+    fm::types::Quantity qty,
+    fm::types::OrderType order_type) const noexcept {
     if (qty == 0) {
       return ReasonCode::ZERO_QUANTITY;
     }
@@ -247,11 +250,11 @@ class OrderBook {
       return ReasonCode::DUPLICATE_ORDER_ID;
     }
 
-    if (order_type == core::OrderType::LIMIT && price <= 0) {
+    if (order_type == fm::types::OrderType::LIMIT && price <= 0) {
       return ReasonCode::NEGATIVE_PRICE;
     }
 
-    if (order_type == core::OrderType::MARKET && opposite_best_level(side) == nullptr) {
+    if (order_type == fm::types::OrderType::MARKET && opposite_best_level(side) == nullptr) {
       return ReasonCode::BOOK_EMPTY;
     }
 
@@ -262,19 +265,19 @@ class OrderBook {
   // never touch `level` again after that.
   void match_fifo_at_level(Order& aggressor,
                            Level& level,
-                           core::Timestamp event_timestamp,
-                           core::Price& last_fill_price) {
-    core::Quantity level_qty = level.total_qty;
+                           fm::types::Timestamp event_timestamp,
+                           fm::types::Price& last_fill_price) {
+    fm::types::Quantity level_qty = level.total_qty;
     while (aggressor.qty > 0 && level_qty > 0) {
       Order* passive = level.front();
-      const core::Quantity trade_qty = std::min(aggressor.qty, passive->qty);
+      const fm::types::Quantity trade_qty = std::min(aggressor.qty, passive->qty);
       level_qty -= trade_qty;
       execute_trade_slice(aggressor, *passive, trade_qty, event_timestamp, last_fill_price);
     }
   }
 
-  void refresh_best_level(core::Side side) noexcept {
-    if (side == core::Side::BUY) {
+  void refresh_best_level(fm::types::Side side) noexcept {
+    if (side == fm::types::Side::BUY) {
       best_bid_ = first_active_level(bids_);
     } else {
       best_ask_ = first_active_level(asks_);
@@ -293,7 +296,7 @@ class OrderBook {
     }
 
     level->add_order(order);
-    if (order->side == core::Side::BUY) {
+    if (order->side == fm::types::Side::BUY) {
       if (best_bid_ == nullptr || level->price > best_bid_->price) {
         best_bid_ = level;
       }
@@ -302,15 +305,15 @@ class OrderBook {
     }
   }
 
-  [[nodiscard]] Level* find_or_create_level(core::Side side, core::Price price) {
-    if (side == core::Side::BUY) {
+  [[nodiscard]] Level* find_or_create_level(fm::types::Side side, fm::types::Price price) {
+    if (side == fm::types::Side::BUY) {
       return find_or_create_level_impl(bids_, price);
     }
     return find_or_create_level_impl(asks_, price);
   }
 
   template <typename LevelMap>
-  [[nodiscard]] Level* find_or_create_level_impl(LevelMap& levels, core::Price price) {
+  [[nodiscard]] Level* find_or_create_level_impl(LevelMap& levels, fm::types::Price price) {
     const auto level_it = levels.find(price);
     if (level_it != levels.end()) {
       return level_it->second;
@@ -325,7 +328,7 @@ class OrderBook {
     return level;
   }
 
-  [[nodiscard]] Level* allocate_level(core::Price price) noexcept {
+  [[nodiscard]] Level* allocate_level(fm::types::Price price) noexcept {
     Level* level = level_pool_.allocate();
     if (level == nullptr) {
       return nullptr;
@@ -342,7 +345,7 @@ class OrderBook {
   }
 
   void retire_order(Order& order, bool refresh_best = true) {
-    const core::Side side = order.side;  // read before the order is freed below
+    const fm::types::Side side = order.side;  // read before the order is freed below
     bool removed_best_level = false;
 
     if (order.parent_level != nullptr) {
@@ -350,7 +353,7 @@ class OrderBook {
       level->remove_order(&order);
       if (level->is_empty()) {
         removed_best_level =
-          order.side == core::Side::BUY ? best_bid_ == level : best_ask_ == level;
+          order.side == fm::types::Side::BUY ? best_bid_ == level : best_ask_ == level;
         deactivate_level(order.side, level->price, level);
       }
     }
@@ -363,8 +366,8 @@ class OrderBook {
     }
   }
 
-  void deactivate_level(core::Side side, core::Price price, Level* level) noexcept {
-    if (side == core::Side::BUY) {
+  void deactivate_level(fm::types::Side side, fm::types::Price price, Level* level) noexcept {
+    if (side == fm::types::Side::BUY) {
       bids_.erase(price);
     } else {
       asks_.erase(price);
@@ -374,10 +377,10 @@ class OrderBook {
 
   void execute_trade_slice(Order& aggressor,
                            Order& passive,
-                           core::Quantity trade_qty,
-                           core::Timestamp event_timestamp,
-                           core::Price& last_fill_price) {
-    const core::Price trade_price = passive.price;
+                           fm::types::Quantity trade_qty,
+                           fm::types::Timestamp event_timestamp,
+                           fm::types::Price& last_fill_price) {
+    const fm::types::Price trade_price = passive.price;
     last_fill_price = trade_price;
 
     aggressor.qty -= trade_qty;
@@ -390,18 +393,18 @@ class OrderBook {
     if (passive.qty == 0) {
       retire_order(passive, false);
     } else {
-      passive.status = core::OrderStatus::PARTIALLY_FILLED;
+      passive.status = fm::types::OrderStatus::PARTIALLY_FILLED;
       orders_[passive.id].last_status = passive.status;
     }
   }
 
   [[nodiscard]] static bool is_marketable(const Order& aggressor,
-                                          core::Price resting_price) noexcept {
-    if (aggressor.type == core::OrderType::MARKET) {
+                                          fm::types::Price resting_price) noexcept {
+    if (aggressor.type == fm::types::OrderType::MARKET) {
       return true;
     }
 
-    if (aggressor.side == core::Side::BUY) {
+    if (aggressor.side == fm::types::Side::BUY) {
       return aggressor.price >= resting_price;
     }
     return aggressor.price <= resting_price;
@@ -410,9 +413,9 @@ class OrderBook {
   template <typename LevelMap>
   void match_against_levels(Order& aggressor,
                             LevelMap& levels,
-                            core::Side resting_side,
-                            core::Timestamp event_timestamp,
-                            core::Price& last_fill_price) {
+                            fm::types::Side resting_side,
+                            fm::types::Timestamp event_timestamp,
+                            fm::types::Price& last_fill_price) {
     // A level that fills completely is erased, so the best one is always begin().
     while (aggressor.qty > 0 && !levels.empty()) {
       Level* level = levels.begin()->second;
@@ -426,28 +429,32 @@ class OrderBook {
     refresh_best_level(resting_side);
   }
 
-  void match(Order& aggressor, core::Timestamp event_timestamp, core::Price& last_fill_price) {
+  void match(Order& aggressor,
+             fm::types::Timestamp event_timestamp,
+             fm::types::Price& last_fill_price) {
     const Level* best_opposite = opposite_best_level(aggressor.side);
     if (best_opposite == nullptr || !is_marketable(aggressor, best_opposite->price)) {
       return;
     }
 
-    if (aggressor.side == core::Side::BUY) {
-      match_against_levels(aggressor, asks_, core::Side::SELL, event_timestamp, last_fill_price);
+    if (aggressor.side == fm::types::Side::BUY) {
+      match_against_levels(
+        aggressor, asks_, fm::types::Side::SELL, event_timestamp, last_fill_price);
     } else {
-      match_against_levels(aggressor, bids_, core::Side::BUY, event_timestamp, last_fill_price);
+      match_against_levels(
+        aggressor, bids_, fm::types::Side::BUY, event_timestamp, last_fill_price);
     }
   }
 
-  void execute_inbound_order(Order& order, core::Timestamp event_timestamp) {
-    order.status = core::OrderStatus::ACCEPTED;
+  void execute_inbound_order(Order& order, fm::types::Timestamp event_timestamp) {
+    order.status = fm::types::OrderStatus::ACCEPTED;
     emit_accepted(event_timestamp, order);
 
-    const core::Quantity original_qty = order.qty;
-    core::Price last_fill_price = 0;
+    const fm::types::Quantity original_qty = order.qty;
+    fm::types::Price last_fill_price = 0;
     match(order, event_timestamp, last_fill_price);
 
-    const core::Quantity total_filled = original_qty - order.qty;
+    const fm::types::Quantity total_filled = original_qty - order.qty;
     if (total_filled > 0) {
       emit_aggressor_fill_state(event_timestamp, order, total_filled, last_fill_price);
     }
@@ -460,8 +467,8 @@ class OrderBook {
     if (allows_resting(order.type)) {
       insert_order(&order);
       emit_rested(event_timestamp, order);
-      order.status =
-        total_filled > 0 ? core::OrderStatus::PARTIALLY_FILLED : core::OrderStatus::ACCEPTED;
+      order.status = total_filled > 0 ? fm::types::OrderStatus::PARTIALLY_FILLED
+                                      : fm::types::OrderStatus::ACCEPTED;
       orders_[order.id].last_status = order.status;
       return;
     }
@@ -471,11 +478,11 @@ class OrderBook {
   }
 
   void reduce_order_quantity(Order& order,
-                             core::Quantity new_qty,
-                             core::Timestamp event_timestamp) {
+                             fm::types::Quantity new_qty,
+                             fm::types::Timestamp event_timestamp) {
     order.parent_level->total_qty -= order.qty - new_qty;
     order.qty = new_qty;
-    orders_[order.id].last_status = core::OrderStatus::ACCEPTED;
+    orders_[order.id].last_status = fm::types::OrderStatus::ACCEPTED;
     emit_reduced(event_timestamp, order.id, order.qty);
   }
 
@@ -486,7 +493,9 @@ class OrderBook {
     event_storage_[event_count_++] = event;
   }
 
-  void emit_reduced(core::Timestamp timestamp, core::OrderId order_id, core::Quantity new_qty) {
+  void emit_reduced(fm::types::Timestamp timestamp,
+                    fm::types::OrderId order_id,
+                    fm::types::Quantity new_qty) {
     push_event(Event::make(OrderReduced{
       .timestamp = timestamp,
       .order_id = order_id,
@@ -494,7 +503,7 @@ class OrderBook {
     }));
   }
 
-  void emit_rested(core::Timestamp timestamp, const Order& order) {
+  void emit_rested(fm::types::Timestamp timestamp, const Order& order) {
     push_event(Event::make(OrderRested{
       .timestamp = timestamp,
       .order_id = order.id,
@@ -505,15 +514,15 @@ class OrderBook {
     }));
   }
 
-  void emit_trade(core::Timestamp timestamp,
+  void emit_trade(fm::types::Timestamp timestamp,
                   const Order& aggressor,
                   const Order& passive,
-                  core::Price price,
-                  core::Quantity qty) {
-    const core::OrderId buy_order_id =
-      aggressor.side == core::Side::BUY ? aggressor.id : passive.id;
-    const core::OrderId sell_order_id =
-      aggressor.side == core::Side::SELL ? aggressor.id : passive.id;
+                  fm::types::Price price,
+                  fm::types::Quantity qty) {
+    const fm::types::OrderId buy_order_id =
+      aggressor.side == fm::types::Side::BUY ? aggressor.id : passive.id;
+    const fm::types::OrderId sell_order_id =
+      aggressor.side == fm::types::Side::SELL ? aggressor.id : passive.id;
 
     push_event(Event::make(Trade{
       .timestamp = timestamp,
@@ -526,10 +535,10 @@ class OrderBook {
     }));
   }
 
-  void emit_passive_fill_state(core::Timestamp timestamp,
+  void emit_passive_fill_state(fm::types::Timestamp timestamp,
                                const Order& passive,
-                               core::Quantity filled_qty,
-                               core::Price price) {
+                               fm::types::Quantity filled_qty,
+                               fm::types::Price price) {
     if (passive.qty == 0) {
       push_event(Event::make(OrderFilled{
         .timestamp = timestamp,
@@ -549,9 +558,9 @@ class OrderBook {
     }));
   }
 
-  void emit_canceled(core::Timestamp timestamp,
-                     core::OrderId order_id,
-                     core::Quantity canceled_qty) {
+  void emit_canceled(fm::types::Timestamp timestamp,
+                     fm::types::OrderId order_id,
+                     fm::types::Quantity canceled_qty) {
     push_event(Event::make(OrderCanceled{
       .timestamp = timestamp,
       .order_id = order_id,
@@ -559,7 +568,7 @@ class OrderBook {
     }));
   }
 
-  void emit_accepted(core::Timestamp timestamp, const Order& order) {
+  void emit_accepted(fm::types::Timestamp timestamp, const Order& order) {
     push_event(Event::make(OrderAccepted{
       .timestamp = timestamp,
       .order_id = order.id,
@@ -571,10 +580,10 @@ class OrderBook {
     }));
   }
 
-  void emit_aggressor_fill_state(core::Timestamp timestamp,
+  void emit_aggressor_fill_state(fm::types::Timestamp timestamp,
                                  const Order& aggressor,
-                                 core::Quantity total_filled,
-                                 core::Price last_fill_price) {
+                                 fm::types::Quantity total_filled,
+                                 fm::types::Price last_fill_price) {
     if (aggressor.qty == 0) {
       push_event(Event::make(OrderFilled{
         .timestamp = timestamp,
@@ -594,7 +603,9 @@ class OrderBook {
     }));
   }
 
-  void emit_rejected(core::Timestamp timestamp, core::OrderId order_id, ReasonCode reason) {
+  void emit_rejected(fm::types::Timestamp timestamp,
+                     fm::types::OrderId order_id,
+                     ReasonCode reason) {
     push_event(Event::make(OrderRejected{
       .timestamp = timestamp,
       .order_id = order_id,
@@ -602,7 +613,7 @@ class OrderBook {
     }));
   }
 
-  core::Symbol symbol_{};
+  fm::types::Symbol symbol_{};
 
   OwnedMonotonicBuffer order_index_buffer_;
   OwnedMonotonicBuffer bid_index_buffer_;
@@ -615,13 +626,13 @@ class OrderBook {
   Level* best_bid_{nullptr};
   Level* best_ask_{nullptr};
 
-  core::MemoryPool<Order, OrderCapacity> order_pool_{};
-  core::MemoryPool<Level, LevelCapacity> level_pool_{};
+  fm::custom_memory_pool::IntrusiveMemoryPool<Order, OrderCapacity> order_pool_{};
+  fm::custom_memory_pool::IntrusiveMemoryPool<Level, LevelCapacity> level_pool_{};
 
   std::unique_ptr<Event[]> event_storage_;
   std::size_t event_count_{0};
 
-  core::MatchId next_match_id_{1};
+  fm::types::MatchId next_match_id_{1};
 };
 
-}  // namespace exchange::matching
+}  // namespace fm::matching

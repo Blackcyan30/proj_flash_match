@@ -5,9 +5,13 @@
 
 #include "core/types.h"
 
-namespace fm::types {
+namespace fm {
 
 struct Level;
+
+}  // namespace fm
+
+namespace fm::types {
 
 // Big fields first, small ones last, so there is no padding and it fits one cache line.
 struct alignas(64) Order {

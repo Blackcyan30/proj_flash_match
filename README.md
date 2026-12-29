@@ -1,10 +1,10 @@
 # FlashMatch
 
-A limit order matching engine in modern C++, built to learn and practice low-latency design.
+A limit order matching engine in C++23, built to learn and practice low-latency design.
 
-> **Status: work in progress.** I am currently rewriting the engine. `main` holds the rewrite as it
-> stands today, it changes often, and it does not compile yet. The previous version,
-> with its tests and Docker setup, is at commit `2061ae8`.
+> **Status: work in progress.** I am currently working on a rewrite of the engine, and `main` holds
+> it as it stands today, so expect changes. The previous version, with its tests and Docker setup,
+> is at commit `2061ae8`.
 
 ## What it does
 
@@ -25,9 +25,10 @@ A limit order matching engine in modern C++, built to learn and practice low-lat
 
 ## Working on now
 
-- [ ] Finish the move to the `fm` namespace and the new file names, and get it compiling again
-- [ ] Finish the queue
-- [ ] Bring back tests and add a benchmark
+- [x] Move everything to the `fm` namespace and the new file names
+- [ ] Bring back the tests
+- [ ] Add a proper benchmark
+- [ ] Lower the latency
 
 ## Build
 
@@ -39,7 +40,8 @@ cmake --build build
 ./build/flashmatch
 ```
 
-This will work again once the first item above is done.
+This sends random orders through the queue into the engine on another thread and prints the
+latency.
 
 ## License
 

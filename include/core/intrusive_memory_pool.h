@@ -1,5 +1,8 @@
 #pragma once
+
+#include <array>
 #include <cstddef>
+#include <memory>
 
 namespace fm::custom_memory_pool {
 

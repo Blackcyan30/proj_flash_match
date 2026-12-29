@@ -5,7 +5,7 @@
 
 #include "core/types.h"
 
-namespace exchange::matching {
+namespace fm::matching {
 
 using fm::types::MatchId;
 using fm::types::OrderId;
@@ -184,4 +184,4 @@ static_assert(std::is_trivially_copyable_v<OrderCanceled>);
 static_assert(std::is_trivially_copyable_v<Trade>);
 static_assert(std::is_trivially_copyable_v<Event>);
 
-}  // namespace exchange::matching
+}  // namespace fm::matching

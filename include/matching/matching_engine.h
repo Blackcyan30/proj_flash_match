@@ -1,13 +1,16 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <span>
+#include <type_traits>
 
 #include "core/types.h"
 #include "matching/order_book.h"
 
-namespace exchange::matching {
+namespace fm::matching {
 
 enum class RequestAction : std::uint8_t {
   ADD,
@@ -19,7 +22,7 @@ struct InboundOrder {
   RequestAction action{RequestAction::ADD};
   fm::types::Symbol symbol{};
   fm::types::OrderId order_id{0};
-  fm::types::Side side{fm::types::Side::BUY}};
+  fm::types::Side side{fm::types::Side::BUY};
   fm::types::Price price{0};
   fm::types::Quantity qty{0};
   fm::types::OrderType order_type{fm::types::OrderType::LIMIT};
@@ -37,8 +40,8 @@ class MatchingEngine {
   using Book = OrderBook<OrderCapacity, LevelCapacity, EventCapacity>;
 
  public:
-  void prepare_symbols(std::span<const core::Symbol> symbols) {
-    for (const core::Symbol& symbol : symbols) {
+  void prepare_symbols(std::span<const fm::types::Symbol> symbols) {
+    for (const fm::types::Symbol& symbol : symbols) {
       (void)book_for(symbol);
     }
   }
@@ -63,7 +66,7 @@ class MatchingEngine {
     return {};
   }
 
-  [[nodiscard]] const Book* find_book(const core::Symbol& symbol) const noexcept {
+  [[nodiscard]] const Book* find_book(const fm::types::Symbol& symbol) const noexcept {
     const auto book_it = books_.find(symbol);
     if (book_it == books_.end()) {
       return nullptr;
@@ -72,7 +75,7 @@ class MatchingEngine {
   }
 
  private:
-  Book& book_for(const core::Symbol& symbol) {
+  Book& book_for(const fm::types::Symbol& symbol) {
     auto [book_it, inserted] = books_.try_emplace(symbol, nullptr);
     if (inserted) {
       book_it->second = std::make_unique<Book>(symbol);
@@ -80,7 +83,7 @@ class MatchingEngine {
     return *book_it->second;
   }
 
-  std::map<core::Symbol, std::unique_ptr<Book>, core::SymbolLess> books_;
+  std::map<fm::types::Symbol, std::unique_ptr<Book>, fm::types::SymbolLess> books_;
 };
 
-}  // namespace exchange::matching
+}  // namespace fm::matching

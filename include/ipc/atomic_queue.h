@@ -1,5 +1,10 @@
 #pragma once
+
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
 
 namespace fm::ipc {
 
@@ -13,42 +18,43 @@ class AtomicQueue {
   AtomicQueue& operator=(AtomicQueue&&) = delete;
 
   /// @brief This function atomically pushes a value into the queue if it is not full.
-  /// @param value 
+  /// @param value
   /// @return bool indicating whether the push operation was successful.
   bool push(const T& value) noexcept {
     // Implementation for pushing a value into the queue
-    const std::uint64_t head = head_.value.load(std::memory_order_acquire);
     const std::uint64_t tail = tail_.value.load(std::memory_order_relaxed);
-    if (head - tail == N) [[unlikely]] {
+    const std::uint64_t head = head_.value.load(std::memory_order_acquire);
+    if (tail - head == N) [[unlikely]] {
       return false;  // Queue is full
     }
 
-    buffer_[head & wrap_around] = value;
+    buffer_[tail & wrap_around] = value;
     tail_.value.store(tail + 1, std::memory_order_release);
     return true;
   }
 
   /// @brief This function atomically pops a value from the queue if it is not empty.
-  /// @param value 
+  /// @param value
   /// @return bool indicating whether the pop operation was successful.
   bool pop(T& value) {
     // Implementation for popping a value from the queue
-    const std::uint64_t tail = tail_.value.load(std::memory_order_acquire);
     const std::uint64_t head = head_.value.load(std::memory_order_relaxed);
+    const std::uint64_t tail = tail_.value.load(std::memory_order_acquire);
 
     if (head == tail) [[unlikely]] {
       return false;  // Queue is empty
     }
 
-    value = buffer_[tail & wrap_around];
+    value = buffer_[head & wrap_around];
     head_.value.store(head + 1, std::memory_order_release);
     return true;
   }
 
-  /// @brief 
-  /// @return 
+  /// @brief Checks if the queue is empty. The other thread may change this right after.
+  /// @return bool indicating whether the queue was empty when it was checked.
   [[nodiscard]] bool empty() const noexcept {
-    // Implementation for checking if the queue is empty
+    return head_.value.load(std::memory_order_acquire) ==
+           tail_.value.load(std::memory_order_acquire);
   }
 
  private:
